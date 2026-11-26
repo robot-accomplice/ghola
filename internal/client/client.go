@@ -114,6 +114,11 @@ func (s *fetchState) prepareRequest(req *fasthttp.Request, opts *config.Options,
 	if _, overridden := s.headerOverrides["referer"]; !overridden && opts.Stealth.Referer == "auto" && previousURL != "" {
 		req.Header.Set("Referer", previousURL) // as curl -e ";auto"
 	}
+	// A redirect that turned a POST into a GET dropped the body, so the
+	// body's Content-Type goes too.
+	if previousURL != "" && effectiveData == "" && opts.Data != "" {
+		req.Header.Del("Content-Type")
+	}
 	if r := rangeHeader(opts.Output); r != "" {
 		req.Header.Set("Range", r)
 	}
