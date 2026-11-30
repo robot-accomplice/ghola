@@ -16,6 +16,7 @@ import (
 	"github.com/robot-accomplice/ghola/internal/config"
 	"github.com/robot-accomplice/ghola/internal/glob"
 	"github.com/robot-accomplice/ghola/internal/netrc"
+	"github.com/robot-accomplice/ghola/internal/transport"
 	"github.com/valyala/fasthttp"
 )
 
@@ -122,11 +123,11 @@ var setters = map[string]setter{
 		o.Mirror.Requisites, o.Mirror.Convert, o.Mirror.AdjustExt = on, on, on
 		return nil
 	},
-	"hosts":        func(o *config.Options, v string, _ *Command) error { o.Mirror.Hosts = splitList(v); return nil },
-	"accept":       func(o *config.Options, v string, _ *Command) error { o.Mirror.Accept = splitList(v); return nil },
-	"reject":       func(o *config.Options, v string, _ *Command) error { o.Mirror.Reject = splitList(v); return nil },
-	"include-dirs": func(o *config.Options, v string, _ *Command) error { o.Mirror.IncludeDirs = splitList(v); return nil },
-	"exclude-dirs": func(o *config.Options, v string, _ *Command) error { o.Mirror.ExcludeDirs = splitList(v); return nil },
+	"hosts":        setList("hosts", func(o *config.Options) *[]string { return &o.Mirror.Hosts }),
+	"accept":       setList("accept", func(o *config.Options) *[]string { return &o.Mirror.Accept }),
+	"reject":       setList("reject", func(o *config.Options) *[]string { return &o.Mirror.Reject }),
+	"include-dirs": setList("include-dirs", func(o *config.Options) *[]string { return &o.Mirror.IncludeDirs }),
+	"exclude-dirs": setList("exclude-dirs", func(o *config.Options) *[]string { return &o.Mirror.ExcludeDirs }),
 	"accept-regex": func(o *config.Options, v string, _ *Command) error {
 		re, err := regexp.Compile(v)
 		o.Mirror.AcceptRegex = re
@@ -267,7 +268,11 @@ func Apply(c *Command) (*config.Options, error) {
 			return nil, usagef("--%s is in the v1 spec but not built yet (phase %s)", name, table[i].Phase)
 		}
 		if err := set(o, c.Last(name), c); err != nil {
-			return nil, &UsageError{Msg: err.Error()}
+			msg := err.Error()
+			if !strings.HasPrefix(msg, "--") { // name the option, unless the setter did
+				msg = "--" + name + ": " + msg
+			}
+			return nil, &UsageError{Msg: msg}
 		}
 	}
 	if err := applyProxyTLS(o, c); err != nil {
@@ -309,6 +314,9 @@ func Apply(c *Command) (*config.Options, error) {
 	}
 	if c.Job == JobDownload && o.Output.File == "" && !o.Output.Stdout {
 		o.Output.RemoteName = true // ghola download saves under the remote name
+	}
+	if err := transport.CheckOptions(o); err != nil {
+		return nil, &UsageError{Msg: err.Error()} // a bad value exits 2 before any request
 	}
 	explicit := map[string]bool{config.ExplicitMethod: c.Has("method") || c.Has("head") || c.Has("upload"), config.ExplicitProfileHeaders: c.Has("impersonate-headers")}
 	if err := config.Finish(o, func(name string) bool { return explicit[name] }); err != nil {
@@ -415,12 +423,23 @@ func expandURLs(args []string, globbing bool) ([]string, error) {
 	if !globbing {
 		return args, nil
 	}
-	var out []string
+	var patterns []*glob.Pattern
+	total := 0
 	for _, a := range args {
 		p, err := glob.Parse(a)
+		if errors.Is(err, glob.ErrTooMany) {
+			return nil, &UsageError{Msg: err.Error()} // an argument error (exit 2), not a bad URL
+		}
 		if err != nil {
 			return nil, err
 		}
+		if total += p.Count(); total > glob.MaxURLs {
+			return nil, &UsageError{Msg: glob.ErrTooMany.Error()}
+		}
+		patterns = append(patterns, p)
+	}
+	out := make([]string, 0, total)
+	for _, p := range patterns {
 		p.Each(func(u string, _ []string) bool { out = append(out, u); return true })
 	}
 	return out, nil
@@ -572,10 +591,12 @@ func applyProxyTLS(o *config.Options, c *Command) error {
 
 // notInSession are the options that a resumed job does not take again:
 // ghola jobs resume gives the file, the URL and -c itself, and the others
-// name more than one job.
+// name more than one job. --variable can hold a secret, and the options
+// that use it already hold the expanded value.
 var notInSession = map[string]bool{
 	"output": true, "input": true, "input-format": true, "jobs": true, "next": true,
 	"continue": true, "continue-at": true, "config": true, "no-config": true, "session": true,
+	"variable": true,
 }
 
 // sessionArgs are the options of the run as --name=value, in the table
@@ -621,6 +642,19 @@ func mirrorBool(field func(*config.MirrorOptions) *bool) setter {
 }
 
 // splitList reads a comma list, as wget -A, -R, -D, -I and -X take it.
+// setList stores a comma list. A repeated option adds to the list, as
+// wget does with -X a -X b.
+func setList(name string, field func(*config.Options) *[]string) setter {
+	return func(o *config.Options, _ string, c *Command) error {
+		var all []string
+		for _, v := range c.Values[name] {
+			all = append(all, splitList(v)...)
+		}
+		*field(o) = all
+		return nil
+	}
+}
+
 func splitList(v string) []string {
 	var out []string
 	for _, s := range strings.Split(v, ",") {

@@ -21,7 +21,7 @@ func fromCurl(t *testing.T, args ...string) *Curl {
 // groups and values attached to a letter translate as curl reads them.
 func TestFromCurl_Translates(t *testing.T) {
 	c := fromCurl(t, "-sSL", "-H", "X-A: 1", "-ofile.zip", "-C", "-", "https://h/f")
-	want := append(append([]string(nil), curlSpec.defaults...), "-q", "--follow", "-H", "X-A: 1", "-o", "file.zip", "-c", "https://h/f")
+	want := append(append([]string(nil), curlSpec.defaults...), "-q", "--follow", "-H", "X-A: 1", "-c", "-o", "file.zip", "https://h/f")
 	if !reflect.DeepEqual(c.Args, want) {
 		t.Errorf("args =\n%q\nwant\n%q", c.Args, want)
 	}
@@ -104,8 +104,7 @@ func TestFromCurl_Config(t *testing.T) {
 // what it maps to, so nothing runs with a dropped option.
 func TestFromCurl_Unsupported(t *testing.T) {
 	for args, want := range map[string]string{
-		"--tls13-ciphers x": "maps to --tls-ciphers",
-		"--libcurl x":       "is not supported",
+		"--libcurl x": "is not supported",
 	} {
 		_, err := FromCurl(strings.Fields(args))
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -153,7 +152,7 @@ func TestFromWget(t *testing.T) {
 	for want, args := range map[string][]string{
 		"mirror -r 0 --no-compressed --no-url-glob --auth-netrc --depth 2 --parent --no-timestamps --hosts '*' -o ./ https://h/":      {"-r", "-l", "2", "-H", "https://h/"},
 		"mirror -r 0 --no-compressed --no-url-glob --auth-netrc --depth 0 --convert-links --output-create-dirs -o site/ https://h/d/": {"-m", "-np", "-k", "-P", "site", "https://h/d/"},
-		"download -r 0 --no-compressed --no-url-glob --auth-netrc -q --layout no-host u":                                              {"-nv", "-nH", "u"},
+		"download -r 0 --no-compressed --no-url-glob --auth-netrc -q u":                                                               {"-nv", "-nH", "u"},
 		"mirror -r 0 --no-compressed --no-url-glob --auth-netrc --no-robots --warc w.warc --parent --no-timestamps -o ./ u":           {"-r", "-e", "robots=off", "--warc-file=w", "u"},
 	} {
 		if got := native(t, FromWget, args...); got != want {

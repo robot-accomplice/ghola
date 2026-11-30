@@ -136,34 +136,14 @@ func TestBuildHeaders_SafariFamily(t *testing.T) {
 	}
 }
 
-func TestBuildHeaders_RefererModes(t *testing.T) {
-	p := DefaultProfile()
-
-	tests := []struct {
-		mode string
-		want string
-	}{
-		{"none", ""},
-		{"auto", "https://www.google.com/"},
-		{"https://example.com/ref", "https://example.com/ref"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.mode, func(t *testing.T) {
-			headers := BuildHeaders(p, HeaderOptions{
-				StealthHeaders: true,
-				RefererMode:    tt.mode,
-			})
-			var got string
-			for _, h := range headers {
-				if h.Key == "Referer" {
-					got = h.Value
-				}
-			}
-			if got != tt.want {
-				t.Errorf("Referer = %q, want %q", got, tt.want)
-			}
-		})
+// The profile headers carry no Referer: --referer is a request option of
+// its own (the client sets it), and a made-up search-engine Referer would
+// lie to the server.
+func TestBuildHeadersHasNoReferer(t *testing.T) {
+	for _, h := range BuildHeaders(DefaultProfile(), HeaderOptions{StealthHeaders: true}) {
+		if h.Key == "Referer" {
+			t.Errorf("profile headers hold Referer %q", h.Value)
+		}
 	}
 }
 
@@ -262,5 +242,38 @@ func TestBuildHeaders_SecFetchUserOnlyGET(t *testing.T) {
 	}
 	if hasSecFetchUser(postHeaders) {
 		t.Error("POST should not have Sec-Fetch-User")
+	}
+}
+
+// A mobile profile must send its own phone User-Agent and sec-ch-ua-mobile.
+// The prefix match took "chrome-mobile" for "chrome" with a version, so
+// the request looked like a desktop browser.
+func TestResolve_MobileProfileIsNotTheDesktopProfile(t *testing.T) {
+	for _, name := range []string{"chrome-mobile", "safari-mobile"} {
+		p, err := Resolve(name)
+		if err != nil {
+			t.Fatalf("Resolve(%q): %v", name, err)
+		}
+		if !strings.Contains(p.UserAgent, "Mobile") {
+			t.Errorf("%s: User-Agent %q is not the mobile one", name, p.UserAgent)
+		}
+	}
+	if p, _ := Resolve("chrome-mobile"); p.SecCHUAMobile != "?1" {
+		t.Errorf("chrome-mobile: sec-ch-ua-mobile = %q, want ?1", p.SecCHUAMobile)
+	}
+}
+
+// Only a version may follow a profile name. Any other suffix is a typo,
+// and taking it as the base profile hides the typo.
+func TestResolve_RefusesASuffixThatIsNotAVersion(t *testing.T) {
+	for _, name := range []string{"chrome-xyz", "firefox-", "safari-mobil", "edge-1x"} {
+		if _, err := Resolve(name); err == nil {
+			t.Errorf("Resolve(%q) = nil error, want unknown profile", name)
+		}
+	}
+	for _, name := range []string{"chrome-120", "firefox-147.0"} {
+		if _, err := Resolve(name); err != nil {
+			t.Errorf("Resolve(%q): %v", name, err)
+		}
 	}
 }
