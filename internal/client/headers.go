@@ -43,6 +43,7 @@ func setHeaders(req *fasthttp.Request, opts *config.Options, active profile.Brow
 	if !trusted {
 		noteWithheld(opts, target)
 	}
+	seen := make(map[string]bool, len(opts.Headers))
 	for _, h := range opts.Headers {
 		key, val, ok := config.ParseHeader(h)
 		if !ok || (!trusted && isCredentialHeader(key)) {
@@ -54,14 +55,21 @@ func setHeaders(req *fasthttp.Request, opts *config.Options, active profile.Brow
 			req.Header.Del(key)
 			continue
 		}
-		req.Header.Set(key, val)
+		// The first -H of a name replaces the default; each next one adds
+		// a line, as in curl.
+		if lower := strings.ToLower(key); seen[lower] {
+			req.Header.Add(key, val)
+		} else {
+			seen[lower] = true
+			req.Header.Set(key, val)
+		}
 	}
 
 	if _, overridden := overrides["user-agent"]; !overridden {
 		req.Header.Set("User-Agent", resolveUserAgent(opts, active))
 	}
 
-	if opts.Stealth.Compressed {
+	if _, overridden := overrides["accept-encoding"]; opts.Stealth.Compressed && !overridden {
 		req.Header.Set("Accept-Encoding", gholatransport.AcceptEncoding)
 	}
 

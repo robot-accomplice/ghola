@@ -203,3 +203,41 @@ func TestFetchDoesNotWaitARetryAfterBeyondTheDeadline(t *testing.T) {
 		t.Errorf("took %v, status %d; want the 503 at once", took, rsp.StatusCode())
 	}
 }
+
+// A repeated -H sends each value, as curl does; ghola kept only the last.
+// -H "Accept-Encoding:" removes the header that --compressed would set.
+func TestFetchKeepsEveryRepeatedHeaderAndRemovesAcceptEncoding(t *testing.T) {
+	d := &recordingDoer{answers: []func(*fasthttp.Response){ok}}
+	opts := &config.Options{URL: "http://a.test/x", Method: "GET",
+		Stealth: config.StealthOptions{Compressed: true},
+		Headers: []string{"Accept-Encoding:", "X-D: 1", "X-D: 2"}}
+	fetchAll(t, opts, d)
+	var values []string
+	for k, v := range d.sent[0].Header.All() {
+		if strings.EqualFold(string(k), "X-D") {
+			values = append(values, string(v))
+		}
+	}
+	if strings.Join(values, ",") != "1,2" {
+		t.Errorf("X-D values %q, want both 1 and 2", values)
+	}
+	if got := d.sent[0].Header.Peek("Accept-Encoding"); len(got) != 0 {
+		t.Errorf("Accept-Encoding = %q, want none", got)
+	}
+}
+
+// A 302 after a POST sends a GET without the body, so the Content-Type of
+// that body must not go with it.
+func TestFetchDropsTheContentTypeWhenARedirectDropsTheBody(t *testing.T) {
+	d := &recordingDoer{answers: []func(*fasthttp.Response){redirectTo("/next"), ok}}
+	opts := &config.Options{URL: "http://a.test/form", Method: "POST", Data: "a=1",
+		Headers:    []string{"Content-Type: application/x-www-form-urlencoded"},
+		Resilience: config.ResilienceOptions{Location: true, MaxRedirs: 5}}
+	fetchAll(t, opts, d)
+	if got := string(d.sent[0].Header.ContentType()); got == "" {
+		t.Fatal("the POST has no Content-Type")
+	}
+	if got := d.sent[1].Header.Peek("Content-Type"); string(d.sent[1].Header.Method()) != "GET" || len(got) != 0 {
+		t.Errorf("second request %s with Content-Type %q, want a GET without it", d.sent[1].Header.Method(), got)
+	}
+}
