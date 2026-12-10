@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -178,6 +179,9 @@ type OutputOptions struct {
 	MaxSize int64
 	// Dir is the folder of -o DIR/: the remote file name goes inside it.
 	Dir string
+	// ExistsHint replaces "--output-overwrite replaces it" in the error for
+	// an existing file. A compatibility command names its own option.
+	ExistsHint string
 	// FailFrom400 is the v1 rule for Fail: status 400 and above fails, as
 	// in curl. The v0 rule fails every status that is not 2xx.
 	FailFrom400 bool
@@ -412,6 +416,9 @@ func checkValues(opts *Options) error {
 		if _, err := strconv.ParseInt(c, 10, 64); err != nil {
 			return fmt.Errorf("invalid --continue-at value %q (want a byte offset)", c)
 		}
+	}
+	if opts.Output.FileAllocation == "falloc" && runtime.GOOS != "linux" {
+		return fmt.Errorf("--file-allocation falloc needs Linux: use prealloc or trunc")
 	}
 	if opts.Output.LimitRate != "" {
 		if _, err := ParseRate(opts.Output.LimitRate); err != nil {
