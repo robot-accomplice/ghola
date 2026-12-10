@@ -622,8 +622,11 @@ func orderedHeaders(httpReq *fhttp.Request, req *fasthttp.Request) {
 	httpReq.Header = make(fhttp.Header)
 	for key, value := range req.Header.All() {
 		headerName := string(key)
-		httpReq.Header.Set(headerName, string(value))
-		headerOrder = append(headerOrder, strings.ToLower(headerName))
+		lower := strings.ToLower(headerName)
+		if _, repeated := httpReq.Header[fhttp.CanonicalHeaderKey(headerName)]; !repeated {
+			headerOrder = append(headerOrder, lower)
+		}
+		httpReq.Header.Add(headerName, string(value)) // a repeated -H keeps each value
 	}
 	noEngineUserAgent(httpReq.Header)
 	if len(headerOrder) > 0 {
@@ -636,7 +639,7 @@ func orderedHeaders(httpReq *fhttp.Request, req *fasthttp.Request) {
 func plainHeaders(httpReq *fhttp.Request, req *fasthttp.Request) {
 	httpReq.Header = make(fhttp.Header)
 	for key, value := range req.Header.All() {
-		httpReq.Header.Set(string(key), string(value))
+		httpReq.Header.Add(string(key), string(value)) // a repeated -H keeps each value
 	}
 	noEngineUserAgent(httpReq.Header)
 }
